@@ -1,0 +1,1095 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,user-scalable=no">
+<title>COZABR</title>
+
+<style>
+*{
+    margin:0;
+    padding:0;
+    box-sizing:border-box;
+    -webkit-tap-highlight-color:transparent;
+}
+
+html,body{
+    width:100%;
+    height:100%;
+    overflow:hidden;
+    background:#111;
+    font-family:Arial,sans-serif;
+}
+
+body{
+    display:flex;
+    justify-content:center;
+    align-items:center;
+}
+
+#game{
+    position:relative;
+    width:min(100vw,430px);
+    height:min(100vh,760px);
+    overflow:hidden;
+}
+
+canvas{
+    width:100%;
+    height:100%;
+    display:block;
+}
+
+#topUI{
+    position:absolute;
+    top:15px;
+    left:0;
+    width:100%;
+    display:flex;
+    justify-content:center;
+    gap:42px;
+    pointer-events:none;
+    z-index:5;
+}
+
+.scoreBox{
+    text-align:center;
+    color:white;
+    text-shadow:2px 2px 0 #555;
+}
+
+.scoreLabel{
+    font-size:13px;
+    font-weight:bold;
+    letter-spacing:2px;
+}
+
+.scoreNumber{
+    font-size:44px;
+    font-weight:900;
+    line-height:45px;
+}
+
+#soundButton{
+    position:absolute;
+    right:14px;
+    top:15px;
+    z-index:20;
+    width:45px;
+    height:45px;
+    border:0;
+    border-radius:50%;
+    background:white;
+    font-size:22px;
+}
+
+.panel{
+    position:absolute;
+    left:50%;
+    top:50%;
+    transform:translate(-50%,-50%);
+    width:82%;
+    padding:30px 20px;
+    text-align:center;
+    background:rgba(255,255,255,.97);
+    border-radius:22px;
+    box-shadow:0 12px 35px rgba(0,0,0,.4);
+    z-index:10;
+}
+
+#gameOver{
+    display:none;
+}
+
+.title{
+    font-size:42px;
+    font-weight:900;
+    color:#f5a900;
+    text-shadow:2px 3px #805600;
+    margin-bottom:15px;
+}
+
+.info{
+    font-size:18px;
+    color:#555;
+    line-height:1.7;
+    margin-bottom:20px;
+}
+
+.play{
+    border:0;
+    background:#ff9f1c;
+    color:white;
+    padding:14px 35px;
+    border-radius:12px;
+    font-size:20px;
+    font-weight:bold;
+    box-shadow:0 5px #bd6900;
+}
+
+.play:active{
+    transform:translateY(4px);
+    box-shadow:0 1px #bd6900;
+}
+</style>
+</head>
+
+<body>
+
+<div id="game">
+
+<canvas id="canvas"></canvas>
+
+<div id="topUI">
+
+    <div class="scoreBox">
+        <div class="scoreLabel">SCORE</div>
+        <div id="score" class="scoreNumber">0</div>
+    </div>
+
+    <div class="scoreBox">
+        <div class="scoreLabel">BEST</div>
+        <div id="best" class="scoreNumber">0</div>
+    </div>
+
+</div>
+
+<button id="soundButton">🔊</button>
+
+<div id="start" class="panel">
+
+    <div class="title">COZABR</div>
+
+    <div class="info">
+        👩🏻‍🦼‍➡️<br>
+        Tap, click or press SPACE to fly.<br>
+        Avoid the pipes!
+    </div>
+
+    <button id="startButton" class="play">
+        START
+    </button>
+
+</div>
+
+<div id="gameOver" class="panel">
+
+    <div class="title">GAME OVER</div>
+
+    <div class="info">
+        Score: <b id="finalScore">0</b><br>
+        Best: <b id="finalBest">0</b>
+    </div>
+
+    <button id="restartButton" class="play">
+        PLAY AGAIN
+    </button>
+
+</div>
+
+</div>
+
+<script>
+
+const canvas=document.getElementById("canvas");
+const ctx=canvas.getContext("2d");
+const game=document.getElementById("game");
+
+const scoreEl=document.getElementById("score");
+const bestEl=document.getElementById("best");
+
+const startScreen=document.getElementById("start");
+const gameOverScreen=document.getElementById("gameOver");
+
+let W,H;
+let bird;
+let pipes=[];
+let clouds=[];
+
+let score=0;
+
+let best=Number(
+    localStorage.getItem("cozabrBest")
+)||0;
+
+let playing=false;
+let pipeTimer=0;
+let groundOffset=0;
+let lastTime=0;
+
+let audioContext=null;
+let masterGain=null;
+let soundOn=true;
+
+bestEl.textContent=best;
+
+
+/* ================= AUDIO ================= */
+
+function initAudio(){
+
+    if(!audioContext){
+
+        const AC=
+            window.AudioContext||
+            window.webkitAudioContext;
+
+        if(!AC)return;
+
+        audioContext=new AC();
+
+        masterGain=
+            audioContext.createGain();
+
+        masterGain.gain.value=.35;
+
+        masterGain.connect(
+            audioContext.destination
+        );
+    }
+
+    if(audioContext.state==="suspended"){
+        audioContext.resume().catch(()=>{});
+    }
+}
+
+function tone(
+    start,
+    end,
+    duration,
+    type,
+    volume,
+    delay=0
+){
+
+    if(!soundOn||!audioContext)return;
+
+    const now=
+        audioContext.currentTime+
+        delay;
+
+    const osc=
+        audioContext.createOscillator();
+
+    const gain=
+        audioContext.createGain();
+
+    osc.type=type;
+
+    osc.frequency.setValueAtTime(
+        start,
+        now
+    );
+
+    osc.frequency.exponentialRampToValueAtTime(
+        Math.max(30,end),
+        now+duration
+    );
+
+    gain.gain.setValueAtTime(
+        .001,
+        now
+    );
+
+    gain.gain.exponentialRampToValueAtTime(
+        volume,
+        now+.01
+    );
+
+    gain.gain.exponentialRampToValueAtTime(
+        .001,
+        now+duration
+    );
+
+    osc.connect(gain);
+    gain.connect(masterGain);
+
+    osc.start(now);
+    osc.stop(now+duration+.03);
+}
+
+function flapSound(){
+
+    initAudio();
+
+    tone(280,650,.12,"triangle",.12);
+
+    tone(550,900,.08,"sine",.05,.02);
+}
+
+function scoreSound(){
+
+    initAudio();
+
+    tone(650,850,.1,"sine",.12);
+
+    tone(850,1150,.14,"sine",.1,.08);
+}
+
+function hitSound(){
+
+    initAudio();
+
+    tone(150,45,.25,"sawtooth",.16);
+
+    tone(80,35,.28,"triangle",.1);
+}
+
+function gameOverSound(){
+
+    initAudio();
+
+    tone(520,400,.16,"triangle",.1);
+
+    tone(400,270,.18,"triangle",.1,.16);
+
+    tone(270,120,.3,"sine",.12,.34);
+}
+
+
+/* ================= SOUND BUTTON ================= */
+
+document.getElementById(
+    "soundButton"
+).onclick=function(e){
+
+    e.stopPropagation();
+
+    soundOn=!soundOn;
+
+    this.textContent=
+        soundOn?"🔊":"🔇";
+
+    if(soundOn){
+
+        initAudio();
+
+        tone(
+            700,
+            900,
+            .1,
+            "sine",
+            .08
+        );
+    }
+};
+
+
+/* ================= RESIZE ================= */
+
+function resize(){
+
+    const rect=
+        game.getBoundingClientRect();
+
+    W=rect.width;
+    H=rect.height;
+
+    const dpr=
+        Math.min(
+            window.devicePixelRatio||1,
+            2
+        );
+
+    canvas.width=W*dpr;
+    canvas.height=H*dpr;
+
+    ctx.setTransform(
+        dpr,0,0,dpr,0,0
+    );
+}
+
+window.addEventListener(
+    "resize",
+    resize
+);
+
+resize();
+
+
+/* ================= PLAYER ================= */
+
+function createBird(){
+
+    return{
+
+        x:W*.28,
+
+        y:H*.45,
+
+        radius:24,
+
+        velocity:0,
+
+        gravity:.42,
+
+        flapPower:-7.5,
+
+        rotation:0
+
+    };
+}
+
+
+/* ================= RESET ================= */
+
+function resetGame(){
+
+    bird=createBird();
+
+    pipes=[];
+
+    score=0;
+
+    pipeTimer=0;
+
+    groundOffset=0;
+
+    scoreEl.textContent="0";
+
+    bestEl.textContent=best;
+}
+
+
+/* ================= START ================= */
+
+function startGame(){
+
+    initAudio();
+
+    resetGame();
+
+    playing=true;
+
+    startScreen.style.display="none";
+
+    gameOverScreen.style.display="none";
+
+    bird.velocity=
+        bird.flapPower;
+
+    flapSound();
+
+    lastTime=
+        performance.now();
+
+    requestAnimationFrame(
+        gameLoop
+    );
+}
+
+
+/* ================= FLAP ================= */
+
+function flap(){
+
+    initAudio();
+
+    if(!playing){
+
+        startGame();
+
+        return;
+    }
+
+    bird.velocity=
+        bird.flapPower;
+
+    flapSound();
+}
+
+
+/* ================= INPUT ================= */
+
+document.addEventListener(
+    "keydown",
+    function(e){
+
+        if(
+            e.code==="Space"||
+            e.code==="ArrowUp"
+        ){
+
+            e.preventDefault();
+
+            flap();
+        }
+    }
+);
+
+canvas.addEventListener(
+    "pointerdown",
+    flap
+);
+
+document.getElementById(
+    "startButton"
+).onclick=function(e){
+
+    e.stopPropagation();
+
+    startGame();
+};
+
+document.getElementById(
+    "restartButton"
+).onclick=function(e){
+
+    e.stopPropagation();
+
+    startGame();
+};
+
+
+/* ================= PIPES ================= */
+
+function createPipe(){
+
+    const gap=205;
+
+    const width=70;
+
+    const ground=65;
+
+    const minTop=85;
+
+    const minBottom=100;
+
+    const maxTop=
+        Math.max(
+            minTop,
+            H-ground-gap-minBottom
+        );
+
+    const top=
+        minTop+
+        Math.random()*
+        Math.max(
+            1,
+            maxTop-minTop
+        );
+
+    pipes.push({
+
+        x:W+30,
+
+        width,
+
+        top,
+
+        gap,
+
+        passed:false
+    });
+}
+
+
+/* ================= UPDATE ================= */
+
+function update(dt){
+
+    if(!playing)return;
+
+
+    /* PLAYER */
+
+    bird.velocity+=
+        bird.gravity*dt*60;
+
+    bird.y+=
+        bird.velocity*dt*60;
+
+    bird.rotation=
+        Math.max(
+            -.45,
+            Math.min(
+                .8,
+                bird.velocity*.07
+            )
+        );
+
+
+    /* PIPES */
+
+    pipeTimer+=dt;
+
+    if(pipeTimer>=1.8){
+
+        createPipe();
+
+        pipeTimer=0;
+    }
+
+
+    for(
+        let i=pipes.length-1;
+        i>=0;
+        i--
+    ){
+
+        const p=pipes[i];
+
+        p.x-=3.2*dt*60;
+
+
+        /* SCORE */
+
+        if(
+            !p.passed&&
+            p.x+p.width<bird.x
+        ){
+
+            p.passed=true;
+
+            score++;
+
+            scoreEl.textContent=score;
+
+            scoreSound();
+
+
+            if(score>best){
+
+                best=score;
+
+                bestEl.textContent=best;
+
+                localStorage.setItem(
+                    "cozabrBest",
+                    best
+                );
+            }
+        }
+
+
+        /* DELETE */
+
+        if(p.x+p.width<-30){
+
+            pipes.splice(i,1);
+
+            continue;
+        }
+
+
+        /* COLLISION */
+
+        const left=
+            bird.x-bird.radius;
+
+        const right=
+            bird.x+bird.radius;
+
+        const top=
+            bird.y-bird.radius;
+
+        const bottom=
+            bird.y+bird.radius;
+
+
+        if(
+            right>p.x&&
+            left<p.x+p.width&&
+            (
+                top<p.top||
+                bottom>p.top+p.gap
+            )
+        ){
+
+            endGame();
+
+            return;
+        }
+    }
+
+
+    /* CEILING / GROUND */
+
+    if(
+        bird.y-bird.radius<=0||
+        bird.y+bird.radius>=H-65
+    ){
+
+        endGame();
+
+        return;
+    }
+
+
+    groundOffset+=3.2*dt*60;
+
+    if(groundOffset>=40)
+        groundOffset=0;
+
+
+    /* CLOUDS */
+
+    for(const c of clouds){
+
+        c.x-=c.speed*dt*60;
+
+        if(c.x<-100)
+            c.x=W+100;
+    }
+}
+
+
+/* ================= GAME OVER ================= */
+
+function endGame(){
+
+    if(!playing)return;
+
+    playing=false;
+
+    hitSound();
+
+    setTimeout(
+        gameOverSound,
+        120
+    );
+
+    document.getElementById(
+        "finalScore"
+    ).textContent=score;
+
+    document.getElementById(
+        "finalBest"
+    ).textContent=best;
+
+    gameOverScreen.style.display=
+        "block";
+}
+
+
+/* ================= SKY ================= */
+
+function drawSky(){
+
+    const gradient=
+        ctx.createLinearGradient(
+            0,0,0,H
+        );
+
+    gradient.addColorStop(
+        0,
+        "#45c4eb"
+    );
+
+    gradient.addColorStop(
+        1,
+        "#c9f4ff"
+    );
+
+    ctx.fillStyle=gradient;
+
+    ctx.fillRect(
+        0,
+        0,
+        W,
+        H
+    );
+}
+
+
+/* ================= CLOUDS ================= */
+
+function createClouds(){
+
+    clouds=[];
+
+    for(
+        let i=0;
+        i<7;
+        i++
+    ){
+
+        clouds.push({
+
+            x:Math.random()*W,
+
+            y:
+                60+
+                Math.random()*220,
+
+            size:
+                25+
+                Math.random()*35,
+
+            speed:
+                .15+
+                Math.random()*.2
+        });
+    }
+}
+
+function drawCloud(c){
+
+    ctx.fillStyle=
+        "rgba(255,255,255,.8)";
+
+    ctx.beginPath();
+
+    ctx.arc(
+        c.x,
+        c.y,
+        c.size*.55,
+        0,
+        Math.PI*2
+    );
+
+    ctx.arc(
+        c.x+c.size*.55,
+        c.y-5,
+        c.size*.7,
+        0,
+        Math.PI*2
+    );
+
+    ctx.arc(
+        c.x+c.size,
+        c.y+5,
+        c.size*.5,
+        0,
+        Math.PI*2
+    );
+
+    ctx.fill();
+}
+
+
+/* ================= PIPES ================= */
+
+function drawPipe(p){
+
+    const gradient=
+        ctx.createLinearGradient(
+            p.x,
+            0,
+            p.x+p.width,
+            0
+        );
+
+    gradient.addColorStop(
+        0,
+        "#278524"
+    );
+
+    gradient.addColorStop(
+        .25,
+        "#63d64d"
+    );
+
+    gradient.addColorStop(
+        .55,
+        "#45b638"
+    );
+
+    gradient.addColorStop(
+        1,
+        "#216c1e"
+    );
+
+    ctx.fillStyle=gradient;
+
+
+    /* TOP PIPE */
+
+    ctx.fillRect(
+        p.x,
+        0,
+        p.width,
+        p.top
+    );
+
+    ctx.fillRect(
+        p.x-6,
+        p.top-27,
+        p.width+12,
+        27
+    );
+
+
+    /* BOTTOM PIPE */
+
+    const bottom=
+        p.top+p.gap;
+
+    ctx.fillRect(
+        p.x,
+        bottom,
+        p.width,
+        H-bottom-65
+    );
+
+    ctx.fillRect(
+        p.x-6,
+        bottom,
+        p.width+12,
+        27
+    );
+
+
+    /* HIGHLIGHT */
+
+    ctx.fillStyle=
+        "rgba(255,255,255,.2)";
+
+    ctx.fillRect(
+        p.x+10,
+        0,
+        8,
+        p.top
+    );
+
+    ctx.fillRect(
+        p.x+10,
+        bottom,
+        8,
+        H-bottom-65
+    );
+}
+
+
+/* ================= 👩🏻‍🦼‍➡️ PLAYER ================= */
+
+function drawBird(){
+
+    ctx.save();
+
+    ctx.translate(
+        bird.x,
+        bird.y
+    );
+
+    ctx.rotate(
+        bird.rotation
+    );
+
+    ctx.font=
+        "52px 'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif";
+
+    ctx.textAlign="center";
+
+    ctx.textBaseline="middle";
+
+    ctx.lineWidth=5;
+
+    ctx.strokeStyle=
+        "rgba(0,0,0,.25)";
+
+    ctx.strokeText(
+        "👩🏻‍🦼‍➡️",
+        0,
+        0
+    );
+
+    ctx.fillText(
+        "👩🏻‍🦼‍➡️",
+        0,
+        0
+    );
+
+    ctx.restore();
+}
+
+
+/* ================= GROUND ================= */
+
+function drawGround(){
+
+    const y=H-65;
+
+    ctx.fillStyle="#79c943";
+
+    ctx.fillRect(
+        0,
+        y,
+        W,
+        12
+    );
+
+    ctx.fillStyle="#d6b15c";
+
+    ctx.fillRect(
+        0,
+        y+12,
+        W,
+        53
+    );
+
+    ctx.fillStyle="#bd9748";
+
+    for(
+        let x=-40-groundOffset;
+        x<W+40;
+        x+=40
+    ){
+
+        ctx.fillRect(
+            x,
+            y+30,
+            20,
+            5
+        );
+    }
+}
+
+
+/* ================= DRAW ================= */
+
+function draw(){
+
+    drawSky();
+
+    for(const c of clouds)
+        drawCloud(c);
+
+    for(const p of pipes)
+        drawPipe(p);
+
+    drawGround();
+
+    drawBird();
+}
+
+
+/* ================= GAME LOOP ================= */
+
+function gameLoop(now){
+
+    if(!playing)return;
+
+    const dt=
+        Math.min(
+            (now-lastTime)/1000,
+            .03
+        );
+
+    lastTime=now;
+
+    update(dt);
+
+    draw();
+
+    if(playing){
+
+        requestAnimationFrame(
+            gameLoop
+        );
+    }
+}
+
+
+/* ================= INIT ================= */
+
+creahttp://localhost:2435/storage/emulated/0/index.htmlteClouds();
+
+resetGame();
+
+draw();
+
+</script>
+
+</body>
+</html>
